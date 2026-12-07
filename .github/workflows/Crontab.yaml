@@ -1,0 +1,68 @@
+name: Update GeoIP2 database
+
+on:
+  push:
+    branches:
+      - main
+    paths-ignore:
+      - '.github/**'
+      - 'tools/**'
+      - 'scripts/**'
+  workflow_dispatch:
+  schedule:
+    - cron: '0 10 */7 * *'
+
+jobs:
+  build:
+    name: Update GeoIP2 database
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7
+        with:
+          fetch-depth: 1
+
+      - name: Setup environment
+        uses: actions/setup-go@v7
+        with:
+          go-version-file: 'go.mod'
+
+      - name: Download IP lists
+        run: |
+          mkdir -p dist/bin
+          curl -sSfL --connect-timeout 5 -m 20 --retry 3 --retry-delay 1 --retry-all-errors --max-redirs 10 --max-filesize 2M "https://chnroutes2.cdn.skk.moe/chnroutes.txt" | sed -E '/^\s*(#|$)/d' > dist/Mainland-IPv4.txt
+          curl -sSfL --connect-timeout 5 -m 20 --retry 3 --retry-delay 1 --retry-all-errors --max-redirs 10 --max-filesize 2M "https://gaoyifan.github.io/china-operator-ip/china6.txt" | sed -E '/^\s*(#|$)/d' > dist/Mainland-IPv6.txt
+
+      - name: Cache executables
+        id: cache-bin
+        uses: actions/cache@v6
+        with:
+          path: dist/bin
+          key: ${{ runner.os }}-build-${{ hashFiles('main.go', 'tools/**', 'go.mod', 'go.sum', 'scripts/init.sh') }}
+
+      - name: Build executables
+        if: steps.cache-bin.outputs.cache-hit != 'true'
+        run: bash scripts/init.sh
+
+      - name: Build database
+        run: bash scripts/build.sh
+
+      - name: Push to GitHub
+        run: |
+          git config --local user.name "github-actions[bot]"
+          git config --local user.email "github-actions[bot]@users.noreply.github.com"
+
+          git switch --orphan latest
+
+          mv -f dist/Mainland*.txt .
+          mv -f dist/Mainland*.set .
+          mv -f dist/Country*.mmdb .
+
+          git add Mainland*.txt
+          git add Mainland*.set
+          git add Country*.mmdb
+
+          git commit -m "Updated at $(date)"
+          git push origin +latest:release
